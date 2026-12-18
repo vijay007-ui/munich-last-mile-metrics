@@ -41,14 +41,17 @@ jobs:
       - name: Collect Munich construction data
         run: python snapshot-collector/collector.py
 
-      - name: Commit snapshot and manifest
+      - name: Commit snapshot and manifest, including failure records
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add snapshot-collector/data/
+          if [ -d snapshot-collector/data ]; then
+            git add snapshot-collector/data/
+          fi
           if git diff --cached --quiet; then
-            echo "No new snapshot or manifest changes to commit."
+            echo "No snapshot or manifest changes to commit."
           else
-            git commit -m "data: archive Munich construction snapshot"
+            git commit -m "data: record Munich construction snapshot run"
             git push
           fi
