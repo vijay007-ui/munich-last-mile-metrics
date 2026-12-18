@@ -1,112 +1,60 @@
-# munich-last-mile-metrics
-"""Daily snapshot collector for the Munich construction-sites dataset.
+# Munich Last-Mile Metrics
 
-What it does
-- Asks the Munich open data portal (CKAN API) for the dataset's resources.
-- Downloads the GeoJSON file (the city overwrites it as time passes).
-- Saves a compressed copy with today's date, but only when the content changed.
-- Appends one row per run to a manifest CSV, so every day is recorded
-  (including days with no change or with errors).
+A portfolio project for governed analytics engineering, Munich geospatial context and evidence-based AI.
 
-Data source: Landeshauptstadt Muenchen - opendata.muenchen.de
-Licence: Datenlizenz Deutschland - Namensnennung 2.0 (check the dataset page)
+## Daily Munich construction snapshots
 
-NOTE: written without the ability to run it against the live portal.
-Run it once by hand and fix anything the portal does differently.
-"""
-import csv
-import datetime as dt
-import gzip
-import hashlib
-import json
-import pathlib
-import sys
+The `snapshot-collector/` component archives the Munich Open Data Portal dataset **Baustellen – Temporäre Einschränkungen beim Gehen, Fahren und Parken**. It captures the current GeoJSON feed once per day, validates it, saves a dated compressed snapshot and records every run in a CSV manifest.
 
-import requests
+### Where to see collection activity
 
-DATASET_ID = "baustellen_4_weeks_opendata"
-API_URL = f"https://opendata.muenchen.de/api/3/action/package_show?id={DATASET_ID}"
-OUT_DIR = pathlib.Path("data/snapshots/baustellen")
-MANIFEST = OUT_DIR / "manifest.csv"
-TIMEOUT = 60
+1. Open the **Actions** tab in this repository.
+2. Select **Daily Munich construction snapshot**.
+3. Open a run to inspect its status and logs.
+4. Browse `snapshot-collector/data/snapshots/baustellen/` for dated `.geojson.gz` files.
+5. Open `snapshot-collector/data/manifest.csv` to see collection dates, hashes, feature counts and failures.
 
+The workflow runs daily at 06:20 UTC (07:20 or 08:20 Munich time, depending on daylight saving time). It can also be started manually from **Actions → Daily Munich construction snapshot → Run workflow**.
 
-def pick_resource(resources):
-    """Prefer a GeoJSON resource, then JSON, then anything that looks like it."""
-    for wanted in ("geojson", "json"):
-        for r in resources:
-            if (r.get("format") or "").lower() == wanted and r.get("url"):
-                return r
-    for r in resources:
-        url = (r.get("url") or "").lower()
-        if url.endswith((".geojson", ".json")):
-            return r
-    return None
+### Important limitations
 
+- Collection begins with the first successful run after this workflow is enabled. No earlier snapshots are fabricated.
+- The source dataset describes current and planned restrictions within roughly the next four weeks; it is not a historical archive.
+- A missed run remains a gap. The manifest is the audit trail.
+- GitHub scheduled workflows can be delayed. Check the Actions tab and manifest rather than assuming a run happened.
+- The first successful run for a Munich calendar date is preserved; a later manual rerun will not overwrite it with a different observation.
 
-def last_hash():
-    if not MANIFEST.exists():
-        return None
-    with MANIFEST.open(newline="", encoding="utf-8") as f:
-        rows = [r for r in csv.DictReader(f) if r.get("sha256")]
-    return rows[-1]["sha256"] if rows else None
+### Source and attribution
 
+Source: Landeshauptstadt München, Open Data Portal — [Baustellen – Temporäre Einschränkungen beim Gehen, Fahren und Parken](https://opendata.muenchen.de/dataset/baustellen_4_weeks_opendata).
 
-def write_manifest_row(row):
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    new_file = not MANIFEST.exists()
-    with MANIFEST.open("a", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(
-            f, fieldnames=["date_utc", "status", "saved_file", "sha256", "bytes", "features", "message"]
-        )
-        if new_file:
-            writer.writeheader()
-        writer.writerow(row)
+Dataset licence metadata identifies **Datenlizenz Deutschland – Namensnennung 2.0 (DL-DE BY 2.0)**. Verify the current dataset page and attribution requirements before redistribution or reuse. This repository is an independent portfolio project and is not affiliated with the City of Munich.
 
+## Local run
 
-def main():
-    today = dt.datetime.now(dt.timezone.utc).date().isoformat()
-    row = {"date_utc": today, "status": "", "saved_file": "", "sha256": "", "bytes": "", "features": "", "message": ""}
-    try:
-        meta = requests.get(API_URL, timeout=TIMEOUT)
-        meta.raise_for_status()
-        resources = meta.json()["result"]["resources"]
-        resource = pick_resource(resources)
-        if resource is None:
-            raise RuntimeError("No GeoJSON/JSON resource found: " + ", ".join(r.get("format", "?") for r in resources))
+```bash
+python -m pip install -r snapshot-collector/requirements.txt
+python snapshot-collector/collector.py
+```
 
-        data = requests.get(resource["url"], timeout=TIMEOUT)
-        data.raise_for_status()
-        content = data.content
-        digest = hashlib.sha256(content).hexdigest()
-        row["sha256"] = digest
-        row["bytes"] = len(content)
+The collector uses the CKAN `package_show` API to locate the dataset's current GeoJSON resource. It validates the response before saving it.
 
-        try:
-            row["features"] = len(json.loads(content).get("features", []))
-        except Exception:
-            row["features"] = ""
+## Repository structure
 
-        if digest == last_hash():
-            row["status"] = "unchanged"
-            row["message"] = "Same content as the previous saved snapshot"
-        else:
-            OUT_DIR.mkdir(parents=True, exist_ok=True)
-            path = OUT_DIR / f"baustellen_{today}.geojson.gz"
-            with gzip.open(path, "wb") as f:
-                f.write(content)
-            row["status"] = "saved"
-            row["saved_file"] = path.name
-    except Exception as exc:  # keep the failure in the manifest, then fail the run
-        row["status"] = "error"
-        row["message"] = str(exc)[:300]
-        write_manifest_row(row)
-        print("ERROR:", exc, file=sys.stderr)
-        sys.exit(1)
+```text
+snapshot-collector/
+  collector.py
+  requirements.txt
+  README.md
+  data/
+    manifest.csv
+    snapshots/
+      baustellen/
+.github/
+  workflows/
+    daily-snapshot.yml
+```
 
-    write_manifest_row(row)
-    print(row)
+## Project data policy
 
-
-if __name__ == "__main__":
-    main()
+The construction feed is real public contextual data. Operational shipments, couriers, routes and delivery outcomes added later will be synthetic and clearly labelled. Public context combined with synthetic operations does not establish real-world causality.
