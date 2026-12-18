@@ -127,17 +127,25 @@ def main() -> int:
         snapshot_path = OUT_DIR / f"baustellen_{local_date}.geojson.gz"
 
         # Preserve the first successful observation for a date. A manual rerun
-        # on the same date must not silently replace the original observation.
+        # must be an idempotent no-op, not a failed workflow or an overwrite.
         if snapshot_path.exists():
             existing = gzip.decompress(snapshot_path.read_bytes())
-            if hashlib.sha256(existing).hexdigest() != digest:
-                raise RuntimeError(
-                    f"A different snapshot already exists for {local_date}; "
-                    "refusing to overwrite the day's first observation."
-                )
-        else:
-            with gzip.open(snapshot_path, "wb", compresslevel=9) as output:
-                output.write(raw)
+            existing_digest = hashlib.sha256(existing).hexdigest()
+            existing_payload = json.loads(existing)
+            record.update({
+                "status": "skipped_existing",
+                "saved_file": snapshot_path.as_posix(),
+                "sha256": existing_digest,
+                "bytes": len(existing),
+                "features": len(existing_payload.get("features", [])),
+                "message": "A snapshot for this Munich date already exists; preserved without overwrite",
+            })
+            append_manifest(record)
+            print(json.dumps(record, ensure_ascii=False))
+            return 0
+
+        with gzip.open(snapshot_path, "wb", compresslevel=9) as output:
+            output.write(raw)
 
         record.update({
             "status": "success",
