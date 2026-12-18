@@ -1,5 +1,5 @@
 # munich-last-mile-metrics
-""Daily snapshot collector for the Munich construction-sites dataset.
+"""Daily snapshot collector for the Munich construction-sites dataset.
 
 What it does
 - Asks the Munich open data portal (CKAN API) for the dataset's resources.
