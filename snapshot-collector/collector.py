@@ -21,6 +21,7 @@ import requests
 
 DATASET_ID = os.getenv("MUNICH_DATASET_ID", "baustellen_4_weeks_opendata")
 API_URL = f"https://opendata.muenchen.de/api/3/action/package_show?id={DATASET_ID}"
+FALLBACK_WFS_URL = "https://geoportal.muenchen.de/geoserver/mor_wfs/ows?service=WFS&version=1.1.0&request=GetFeature&typeName=mor_wfs:baustellen_opendata&outputFormat=application/json"
 OUT_DIR = pathlib.Path("snapshot-collector/data/snapshots/baustellen")
 MANIFEST = pathlib.Path("snapshot-collector/data/manifest.csv")
 TIMEOUT = 60
@@ -99,13 +100,18 @@ def main() -> int:
     }
 
     try:
-        package_response = request_with_retry(API_URL)
-        package = package_response.json()
-        if not package.get("success") or "result" not in package:
-            raise RuntimeError("CKAN package_show returned an unsuccessful response")
-
-        dataset = package["result"]
-        resource = choose_geojson(dataset.get("resources", []))
+        try:
+            package_response = request_with_retry(API_URL)
+            package = package_response.json()
+            if not package.get("success") or "result" not in package:
+                raise RuntimeError("CKAN package_show returned an unsuccessful response")
+            dataset = package["result"]
+            resource = choose_geojson(dataset.get("resources", []))
+        except (RuntimeError, ValueError) as exc:
+            # Previously verified WFS endpoint from the successful manifest.
+            # The catalogue may be unavailable while the geospatial service is up.
+            print(f"Catalogue unavailable; trying last verified WFS URL: {exc}", file=sys.stderr)
+            resource = {"name": "WFS (GeoJSON) - catalogue fallback", "url": FALLBACK_WFS_URL}
         record["resource_name"] = resource.get("name", "")
         record["resource_url"] = resource.get("url", "")
 
